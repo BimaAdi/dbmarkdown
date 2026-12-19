@@ -32,8 +32,9 @@ func newCLI() *cli.Command {
 		Usage: "execute a named SQL query from a Markdown file",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
-				Name:  "conf",
-				Usage: "path to the database configuration file (default: conf section in the markdown file, or db.json)",
+				Name:    "conf",
+				Aliases: []string{"c"},
+				Usage:   "path to the database configuration file (default: db.json section in the markdown file, db.json next to the markdown file, or db.json in the current directory)",
 			},
 		},
 		Commands: []*cli.Command{
@@ -80,7 +81,7 @@ func newCLI() *cli.Command {
 						return fmt.Errorf("read markdown: %w", err)
 					}
 
-					cfg, err := core.LoadConfig(cmd.String("conf"), string(input))
+					cfg, err := core.LoadConfig(cmd.String("conf"), string(input), markdownPath)
 					if err != nil {
 						return err
 					}
@@ -116,7 +117,7 @@ func newCLI() *cli.Command {
 					}
 
 					configName, query := cmd.Args().Get(0), cmd.Args().Get(1)
-					cfg, err := core.LoadConfig(cmd.String("conf"), "")
+					cfg, err := core.LoadConfig(cmd.String("conf"), "", "")
 					if err != nil {
 						return err
 					}

@@ -140,7 +140,7 @@ func TestRunReadsConfigFromMarkdownConfSection(t *testing.T) {
 	defer os.Chdir(wd)
 
 	markdownPath := filepath.Join(dir, "todos.md")
-	markdown := "conf:\n```json\n{\"db-sqlite\":\"mock://\"}\n```\n\ndb=db-sqlite|name=getall\n```sql\nSELECT 1 AS id\n```\n"
+	markdown := "db.json\n```json\n{\"db-sqlite\":\"mock://\"}\n```\n\ndb=db-sqlite|name=getall\n```sql\nSELECT 1 AS id\n```\n"
 	if err := os.WriteFile(markdownPath, []byte(markdown), 0644); err != nil {
 		t.Fatal(err)
 	}

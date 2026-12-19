@@ -67,20 +67,20 @@ dbmd run getalltodo examples/todos.md --output-to shell
 | 1  | first todo | 1       |
 ```
 
-Use a different configuration file with the global `--conf` option:
+Use a different configuration file with the global `--conf` option (or `-c`):
 
 ```sh
 dbmd --conf config/db.json run getalltodo examples/todos.md
 ```
 
 ### Configuration Priority
-The configuration is resolved in this order, highest first:
+The configuration is taken from the first of these sources that exists. The sources are not merged, and lower-priority sources are not read:
 
-1. `--conf` when you pass it. If the file does not exist, dbmarkdown fails with `config <path> not found`.
-2. A `conf:` section inside the Markdown file: a `conf:` line followed by a ` ```json ` code fence holding the configuration (NOTE: don't include \ on markdown. it added to escape the triple backtick):
+1. `--conf` (or `-c`) when you pass it. If the file does not exist, dbmarkdown fails with `config <path> not found`.
+2. A `db.json` section inside the Markdown file: a `db.json` line followed by a ` ```json ` code fence holding the configuration (NOTE: don't include \ on markdown. it added to escape the triple backtick):
 
 ```markdown
-conf:
+db.json
 \```json
 {
 	"db-sqlite": "sqlite://todo.db"
@@ -88,7 +88,10 @@ conf:
 \```
 ```
 
-3. The default `db.json` file in the current directory.
+3. A `db.json` file in the same folder as the Markdown file.
+4. A `db.json` file in the folder where you run `dbmd`.
+
+If the connection name is not defined in the configuration that was used, dbmarkdown fails with `connection "<name>" is not configured`.
 
 ## Clean Results
 Remove the result section of a named query from a Markdown file. 
