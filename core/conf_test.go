@@ -3,9 +3,22 @@ package core
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
+
+func chdirTemp(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chdir(wd) })
+	return dir
+}
 
 func TestLoadConfigUsesGivenPath(t *testing.T) {
 	dir := t.TempDir()
@@ -14,7 +27,7 @@ func TestLoadConfigUsesGivenPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := LoadConfig(path, "conf:\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n```\n")
+	cfg, err := LoadConfig(path, "db.json\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n```\n", filepath.Join(dir, "todos.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +38,7 @@ func TestLoadConfigUsesGivenPath(t *testing.T) {
 
 func TestLoadConfigReportsMissingGivenPath(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "missing.json")
-	_, err := LoadConfig(path, "conf:\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n```\n")
+	_, err := LoadConfig(path, "", "")
 	if err == nil {
 		t.Fatal("LoadConfig accepted a missing config path")
 	}
@@ -34,10 +47,11 @@ func TestLoadConfigReportsMissingGivenPath(t *testing.T) {
 	}
 }
 
-func TestLoadConfigReadsMarkdownConfSection(t *testing.T) {
-	markdown := "# Todos\n\nconf:\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n```\n\ndb=db-sqlite|name=get\n```sql\nSELECT 1\n```\n"
+func TestLoadConfigReadsMarkdownDBJSONSection(t *testing.T) {
+	markdown := "# Todos\n\ndb.json\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n```\n\ndb=db-sqlite|name=get\n```sql\nSELECT 1\n```\n"
+	chdirTemp(t)
 
-	cfg, err := LoadConfig("", markdown)
+	cfg, err := LoadConfig("", markdown, "todos.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,23 +60,14 @@ func TestLoadConfigReadsMarkdownConfSection(t *testing.T) {
 	}
 }
 
-func TestLoadConfigReadsMarkdownConfInsideExampleFences(t *testing.T) {
-	markdown := "```markdown\nconf:\n```json\n{\"db-sqlite\":\"sqlite://ignored.db\"}\n```\n```\n"
+func TestLoadConfigIgnoresMarkdownDBJSONInsideExampleFences(t *testing.T) {
+	markdown := "```markdown\ndb.json\n```json\n{\"db-sqlite\":\"sqlite://ignored.db\"}\n```\n```\n"
+	dir := chdirTemp(t)
+	if err := os.WriteFile(filepath.Join(dir, defaultConfigPath), []byte(`{"db-sqlite":"sqlite://default.db"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
 
-	dir := t.TempDir()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(wd)
-	path := filepath.Join(dir, defaultConfigPath)
-	if err := os.WriteFile(path, []byte(`{"db-sqlite":"sqlite://default.db"}`), 0644); err != nil {
-		t.Fatal(err)
-	}
-	cfg, err := LoadConfig("", markdown)
+	cfg, err := LoadConfig("", markdown, "todos.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,41 +76,53 @@ func TestLoadConfigReadsMarkdownConfInsideExampleFences(t *testing.T) {
 	}
 }
 
-func TestLoadConfigMarkdownConfMissingJSONFence(t *testing.T) {
-	_, err := LoadConfig("", "conf:\nSELECT 1\n")
-	if err == nil {
-		t.Fatal("LoadConfig accepted a conf section without a ```json fence")
+func TestLoadConfigMarkdownFolderBeatsCurrentDirectory(t *testing.T) {
+	cwd := chdirTemp(t)
+	mdDir := filepath.Join(cwd, "notes")
+	if err := os.Mkdir(mdDir, 0755); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "```json") {
-		t.Fatalf("error = %q, want missing ```json fence error", err)
+	if err := os.WriteFile(filepath.Join(mdDir, defaultConfigPath), []byte(`{"db-sqlite":"sqlite://folder.db"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cwd, defaultConfigPath), []byte(`{"db-sqlite":"sqlite://cwd.db","db-redis":"redis://cwd"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadConfig("", "", filepath.Join("notes", "todos.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg["db-sqlite"] != "sqlite://folder.db" {
+		t.Fatalf("db-sqlite = %q, want sqlite://folder.db", cfg["db-sqlite"])
+	}
+	if _, ok := cfg["db-redis"]; ok {
+		t.Fatalf("cfg = %v, want current directory db.json not read", cfg)
 	}
 }
 
-func TestLoadConfigMarkdownConfUnclosedJSONFence(t *testing.T) {
-	_, err := LoadConfig("", "conf:\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n")
-	if err == nil {
-		t.Fatal("LoadConfig accepted an unclosed ```json fence")
+func TestLoadConfigMarkdownSectionBeatsFolderFile(t *testing.T) {
+	dir := chdirTemp(t)
+	if err := os.WriteFile(filepath.Join(dir, defaultConfigPath), []byte(`{"db-sqlite":"sqlite://file.db"}`), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(err.Error(), "unclosed") {
-		t.Fatalf("error = %q, want unclosed fence error", err)
+
+	cfg, err := LoadConfig("", "db.json\n```json\n{\"db-sqlite\":\"sqlite://markdown.db\"}\n```\n", "todos.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg["db-sqlite"] != "sqlite://markdown.db" {
+		t.Fatalf("db-sqlite = %q, want sqlite://markdown.db", cfg["db-sqlite"])
 	}
 }
 
 func TestLoadConfigFallsBackToDefaultConfigPath(t *testing.T) {
-	dir := t.TempDir()
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chdir(wd)
-	if err := os.WriteFile(defaultConfigPath, []byte(`{"db-sqlite":"sqlite://default.db"}`), 0644); err != nil {
+	dir := chdirTemp(t)
+	if err := os.WriteFile(filepath.Join(dir, defaultConfigPath), []byte(`{"db-sqlite":"sqlite://default.db"}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 
-	cfg, err := LoadConfig("", "")
+	cfg, err := LoadConfig("", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,22 +131,21 @@ func TestLoadConfigFallsBackToDefaultConfigPath(t *testing.T) {
 	}
 }
 
-func TestLoadConfigReportsMissingDefaultConfigPath(t *testing.T) {
-	dir := t.TempDir()
-	wd, err := os.Getwd()
+func TestLoadConfigWithoutAnySourceReturnsEmptyConfig(t *testing.T) {
+	chdirTemp(t)
+
+	cfg, err := LoadConfig("", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chdir(dir); err != nil {
-		t.Fatal(err)
+	if len(cfg) != 0 {
+		t.Fatalf("cfg = %v, want empty", cfg)
 	}
-	defer os.Chdir(wd)
+}
 
-	_, err = LoadConfig("", "")
-	if err == nil {
-		t.Fatal("LoadConfig accepted a missing default config")
-	}
-	if err.Error() != "config "+defaultConfigPath+" not found" {
-		t.Fatalf("error = %q, want config %s not found", err, defaultConfigPath)
+func TestFindQueryReportsConnectionNotFound(t *testing.T) {
+	_, err := FindQuery("db=dev|name=get\n```sql\nSELECT 1\n```\n", "get", Config{})
+	if err == nil || err.Error() != `connection "dev" is not configured` {
+		t.Fatalf("error = %v, want connection \"dev\" is not configured", err)
 	}
 }
